@@ -257,8 +257,49 @@ def test_MoE():
     '''
     pass
 
+def test_kernels_triton():
+    '''
+    ********************************* kernels_triton *********************************
+    '''
 
+    '''
+    benchmark
+    作用：性能分析要先建立benchmark，不能靠猜
+    步骤：
+    1. 先warm up：pytorch 首次运行时候，要先编译，发送gpu等，这些不是你想要测试的。
+    2. synchronize：要让gpu和cpu同步。
+    3. 计时并运行代码
+    4. 同步，并记录ending时间
+    5. 计算时间差
+    
+    
+    torch profiling
+    一种观察cpu和gpu在算子上的消耗占比，是一种比较粗的，可以看到cuda算子的消耗比例和时间的一种方法。
+    
+    NVida Nsight system
+    英伟达一种更精细的查看GPU。CPU，memory使用情况的工具
+    
+    CUDA kernel
+    一种通过cpp的超集CUDA编译器来写的并行代码，通过利用逻辑抽象的grid，block，thread等抽象对象进行编程，得到的cpp文件，和python融合
+    在python中调用。
+    
+    triton
+    triton的编程是以block作为视角的，没有thread视角
+    而在cuda中，我们的编程是以thread视角，每次操作的是一个thread，因此要计算thread offset，
+    但是在triton中，我们只要知道block size，我们会获取的是一个从 0~block_size-1 的数组，用这个offset数组作为操作对象来编程
+    同时triton会进行内存上的优化，例如一次从DRAM中，读取4个或者更多的数据，避免频繁访问内存
+    
+    torch compile
+    自动进行算子融合，内存优化等操作
+    
+    '''
+
+    pass
 if __name__ == '__main__':
-    test_reshape_tensor()
+    test_kernels_triton()
+    pass
+
+
+
 
 
