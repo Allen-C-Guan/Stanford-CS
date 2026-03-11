@@ -295,6 +295,124 @@ def test_kernels_triton():
     '''
 
     pass
+
+def test_scaling_law():
+    '''
+    ************************ scaling law ****************************
+    '''
+    '''
+    scaling law的作用：是用来更好的选择超参数！（lr，model size， data size，batch size等）
+    
+    data scaling law
+    data scaling law指的是：在数据规模前期增长，loss不会显著变小，但当达到一定大之后，随着数据的增加，loss和data set的大小的对数成正比， 
+    但当数据大到一定程度后loss也就不持续下降了。（sigmad shape）
+    
+    data size和loss的比例：根据log数学公式得到，如果logx和y是线性关系，则x和y是多项式关系。而如果x的error服从正态分布，则x和y的斜率应该是1，
+    但实际实现证明却小于1
+    
+    几何原因：高维空间极其空旷，为了填满空间需要指数级的数据。   
+    统计原因：在高维空间中，用有限的数据点进行函数估计（学习）的统计效率极低，导致性能随数据增加的提升速度非常慢（幂律指数很小）。
+    
+    model scaling law:
+    对于固定的计算预算（FLOPs），模型参数的数量（N）和训练数据的数量（D）应该同等比例地放大。
+    在数据充足的前提下，模型越大，潜力越大。但这条路的尽头是算力瓶颈和边际递减效应，并且它必须与 Data Scaling Law 携手并进才有效。
+    
+    deep和width的比例关系，决定了如何scaling，其也是影响loss的关键指标，width/deep比例与loss的关系也是先降后升的关系
+    
+    batch size， learning rate在scaling law中的使用：
+    batch size的选择： batch size对loss收敛的影响，为屋顶形状，起初的，随着batch size增加，loss收敛较快，batch size增加到一定
+    值后，收敛速度不在增加。
+    这是因为noise scale的原因，只要一个batch size大到可以让noise scale在当前batch中，服从正态分布，那么在梯度求解的过程中，noise可以
+    被过滤掉。既增加batch size，可以减少noise的干扰。
+    
+    learning rate与scaling law结合发现：随着model变大，最佳learning rate的大小在减少，既，模型越小，lr应该越大，反之亦然
+    
+    结论：模型越大，问题越复杂，noise越大，batch size应该越大，lr应该越小。
+    
+    chinchilla：
+    由google工程师实验得到的数据，既通常情况下，每个parameter需要20个token来训练。既data size = 20 * param_num
+    '''
+    pass
+
+def test_inference():
+    '''
+    ******************************* inference ********************************
+    '''
+    '''
+    metrics：
+    TTFT：收到第一个 Token 的时间
+    Latency：每 Token 耗时	
+    Throughput：单位时间处理量（请求/Token）
+
+    intensity
+    intensity = FLOPS/byte_transfer 既计算量，除以需要传入GPU的数据的总量，这个值约定于B，既batch size！
+    如果对于一个硬件而言，intensity为x的话，accelerator intensity = FLOPS_per_second/memory_bandwidth。既每秒可以计算的最大值，除以每秒可以传入GPU的数据的量
+    如果你的训练或者推理中，intensity > accelerator intensity，说明计算时瓶颈，反之传输是瓶颈。
+
+    我们通常希望计算成为瓶颈，既intensity > accelerator intensity说明是好事，反之是坏事。
+    intensity太小说明，你每传入一次数据，只进行少量的计算，这肯定会让transfer成为瓶颈。
+
+
+    KV Cache
+    由于KV矩阵每次在推理的过程中，大量的前缀是重复计算的，
+    例如：当输入是I的时候，KV是由I组成的，当输入是I have的时候，kV是由I have组成的。
+    因此KV可以通过增量计算来得到：kv_new = kv + delta(new_token)。
+    因此KV的计算是可以被缓存下来而避免计算的，这就是kv cache。
+
+    推理步骤：
+    1. prefill：输入的token encode to vector，这部分是可以并行化的，因为用户的输入是一次性发来的一句完整的话的，token可以一次性
+    的全部进入到你的模型中，从而并行化计算。
+    2. generation：这部分必须是串行的，效率极低，预测出来的token是一个一个生成的，必须要前面的生成了，后面才能被预测出来。
+    推理的过程中，其实intensity的随着预测出来的token的个数增加而动态增加的，和计算不同，不是一个定值。
+
+    针对MLP层而言：
+    推理的intensity == B*T
+    prefill：要想增加intensity，T（输入的序列长度）越大越好，B（batch size）越大越好，这很容易
+    generation：intensity = B，当T=1时，因为预测的结果总是要从长度为1开始，此时只能增加batch size。也就是用户的并发数量
+
+    针对attention而言：
+    intensity == (S*T)/(S+T)
+    prefill而言S=T，因此prefill_intensity = S/2，S一般都比较大
+    generation而言：T = 1时，intensity=S/(S+1) 约定于1。这很差。比MLP还差的多。且和B的大小无关！这说明增加Batch size并不会
+    改变attention的intensity。
+
+    Attention如此差的原因是：MLP在不同的batch种，其parameter是一致的！一次ready MLP parameter，可以反复用在无数的batch data中
+    但是QKV不行：每个sequence有属于自己的QKV矩阵，每增加一次seq，也同时增加一个QKV矩阵的读写，永远等比例增加，因此增加batch不会增加intensity
+
+    small batch size；latency友好，throughput不友好，big batch size反过来。
+
+
+    如何减少KV Cache
+    在推理的过程中，有瓶颈的几乎永远是内存读写，因此KV Cache就成为推理的瓶颈，如何减少KV Cache的大小，就成了优化速度的关键
+
+    方法1：GQA：group query attention
+    既：原始的QKV矩阵个数是1：1：1的关系，但是GQA，将KV矩阵数量减少，既多个Q对应一个KV矩阵，这样就减少了KV cache
+
+    方法2：MLA： multi head latency attention
+    既：将KV矩阵，压缩到低维度C上去，从而让缓存只缓存低维度C，而不缓存大尺寸矩阵KV，通过增加信息密度，从而在不丢失信息的情况下，
+    减少KV cache
+
+    方法3：cross layer attention
+    既：不同层之间的KV cache是共享的，这样就减少了KV cache的数量
+
+
+    quantization:推理的时候，减少精度，从而提高效率，例如：float64变成int8
+    Key idea: reduce the precision of numbers
+    Less memory means lower latency/throughput (since inference is memory-limited) Also requires fewer FLOPs
+    Of course we have to worry about accuracy...
+
+    我们还可以从简化model下手：
+    例如将model中不太重要的layer在推理的时候删掉，当然这对于准确性是有很大的影响的。
+
+    我们还可以使用Speculative Sampling：
+    用小模型做草稿，用大模型做验证：小模型疯狂快速向前预测，预测了k个新token之后，k个新token放到大模型中forward计算下概率，如果大模型
+    输出的概率比小模型的大，则说明大模型认可小模型的，则该token予以采纳，否则小模型从该位置后重新预测。
+    这样做的好处是，对于大模型而言，大模型是check而不是predict，check可以并行化。
+
+    vLLM：paged attention
+
+    '''
+    pass
 def parallelism():
     '''
     ********************************** 并行化 ******************************************
