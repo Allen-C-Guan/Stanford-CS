@@ -514,7 +514,6 @@ def test_evaluation():
     
     方法4：开放式的问题
     开放问题如何评价好坏？当前一种手段是，客户提出prompt的时候，两个匿名模型给出答案，让客户选择哪个更好。
-    
     '''
     pass
 
@@ -524,10 +523,9 @@ def test_data():
     '''
     '''
     data具有长尾效应，存在大量数据很冷门，样本很少，但是种类很多。因此虽然单个冷门事件不重要，但是加起来却很重要
-    
     pretraining:
-    
     '''
+    pass
 if __name__ == '__main__':
     test_kernels_triton()
     pass
